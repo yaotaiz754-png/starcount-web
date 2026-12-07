@@ -49,6 +49,9 @@
     background: #101a36; color: #fff; border: 1px solid #2b3f7d; border-radius: 10px;
   }
   .btn-row { display: flex; gap: 8px; }
+  .mode-row { display: flex; gap: 6px; }
+  .mode-row button { flex: 1; padding: 9px 6px; font-size: 13px; font-weight: 600; background: #101a36; color: #8ea2d8; border: 1px solid #22325f; border-radius: 10px; }
+  .mode-row button.active { background: #ffd76a; color: #1a1405; border-color: #ffd76a; }
   button {
     flex: 1; padding: 13px 10px; font-size: 16px; font-weight: 700;
     border: none; border-radius: 12px; cursor: pointer;
@@ -67,7 +70,7 @@
 <header>
   <h1>星数挑战<small>Starcount</small></h1>
   <div class="stats">
-    <span>关卡 <b id="st-level">1</b>/10</span>
+    <span>进度 <b id="st-level">1</b>/<b id="st-total">3</b></span>
     <span>总分 <b id="st-score">0</b></span>
     <span>最高 <b id="st-best">0</b></span>
   </div>
@@ -78,7 +81,7 @@
   <div id="countbar"></div>
   <div id="overlay">
     <h2 id="ov-title">数一数，天上有多少颗星？</h2>
-    <p id="ov-text">星空只闪现几秒，消失后凭感觉猜星星的数量。猜得越准分越高，一共 10 关，越往后星星越多、还会飘动闪烁。</p>
+    <p id="ov-text">星空只闪现几秒，消失后凭感觉猜星星的数量，猜得越准分越高。上面三个模式任选：每日三轮是比赛原版玩法（每天同一片星空），闯关 10 关越往后越难，练习模式随机星空不计分。</p>
     <div class="big" id="ov-big" style="display:none"></div>
   </div>
 </div>
@@ -89,9 +92,13 @@
     <input type="range" id="guess-range" min="1" max="100" value="30">
     <input type="number" id="guess-num" min="1" value="30">
   </div>
+  <div class="mode-row">
+    <button id="mode-daily" class="active">每日三轮</button>
+    <button id="mode-levels">闯关 10 关</button>
+    <button id="mode-practice">练习模式</button>
+  </div>
   <div class="btn-row">
-    <button id="btn-main">开始第 1 关</button>
-    <button id="btn-practice" class="secondary">练习模式</button>
+    <button id="btn-main">开始第 1 轮</button>
   </div>
   <div id="hint">点「开始」后盯住星空，记住大概数量</div>
 </div>
@@ -110,6 +117,19 @@ const LEVELS = [
   { min: 460, max: 560, show: 2200, drift: 0.6,  twinkle: true  },
   { min: 560, max: 700, show: 2200, drift: 0.7,  twinkle: true  },
 ];
+const DAILY = [
+  { min: 60,  max: 90,  show: 3000, drift: 0,    twinkle: false },
+  { min: 140, max: 200, show: 2800, drift: 0.25, twinkle: false },
+  { min: 280, max: 380, show: 2600, drift: 0.45, twinkle: true  },
+];
+function daySeed() {
+  const d = new Date();
+  return d.getFullYear() * 372 + (d.getMonth() + 1) * 31 + d.getDate();
+}
+function seededRand(seed) {
+  let s = seed % 2147483647; if (s <= 0) s += 2147483646;
+  return () => (s = s * 16807 % 2147483647) / 2147483647;
+}
 const $ = id => document.getElementById(id);
 const canvas = $("sky"), ctx = canvas.getContext("2d");
 let W = 0, H = 0, DPR = 1;
@@ -124,33 +144,42 @@ function resize() {
 window.addEventListener("resize", resize);
 
 let state = "idle"; // idle | showing | guessing | revealing | done
-let level = 0, totalScore = 0, practice = false;
+let mode = "daily"; // daily | levels | practice
+let level = 0, totalScore = 0;
+let practice = false;
+function curSet() { return mode === "daily" ? DAILY : LEVELS; }
+function unitName() { return mode === "daily" ? "轮" : "关"; }
 let stars = [], actual = 0, revealCount = 0, rafId = 0, showStart = 0, showDur = 0;
 let best = +(localStorage.getItem("starcount-best") || 0);
 $("st-best").textContent = best;
 
 const bar = $("level-bar");
-for (let i = 0; i < LEVELS.length; i++) bar.appendChild(document.createElement("i"));
+function buildBar() {
+  bar.innerHTML = "";
+  for (let i = 0; i < curSet().length; i++) bar.appendChild(document.createElement("i"));
+  $("st-total").textContent = curSet().length;
+}
 function paintBar() {
   [...bar.children].forEach((el, i) => {
     el.className = i < level ? "done" : (i === level ? "now" : "");
   });
-  $("st-level").textContent = Math.min(level + 1, LEVELS.length);
+  $("st-level").textContent = Math.min(level + 1, curSet().length);
   $("st-score").textContent = totalScore;
 }
-paintBar();
+buildBar(); paintBar();
 
 function makeStars(cfg) {
-  actual = cfg.min + Math.floor(Math.random() * (cfg.max - cfg.min + 1));
+  const rnd = mode === "daily" ? seededRand(daySeed() * 97 + level * 131) : Math.random;
+  actual = cfg.min + Math.floor(rnd() * (cfg.max - cfg.min + 1));
   stars = [];
   for (let i = 0; i < actual; i++) {
     stars.push({
-      x: 0.03 + Math.random() * 0.94,
-      y: 0.03 + Math.random() * 0.94,
-      r: 0.9 + Math.random() * 1.7,
-      vx: (Math.random() - 0.5) * cfg.drift,
-      vy: (Math.random() - 0.5) * cfg.drift,
-      ph: Math.random() * Math.PI * 2,
+      x: 0.03 + rnd() * 0.94,
+      y: 0.03 + rnd() * 0.94,
+      r: 0.9 + rnd() * 1.7,
+      vx: (rnd() - 0.5) * cfg.drift,
+      vy: (rnd() - 0.5) * cfg.drift,
+      ph: rnd() * Math.PI * 2,
       lit: false,
     });
   }
@@ -167,7 +196,7 @@ function draw(now) {
       y += s.vy * ((t - showStart) / 1000) * 14;
     }
     let a = 0.95;
-    if (LEVELS[level] && LEVELS[level].twinkle && state === "showing")
+    if (curSet()[level] && curSet()[level].twinkle && state === "showing")
       a = 0.45 + 0.55 * Math.abs(Math.sin(t / 300 + s.ph));
     if (state === "revealing") a = s.lit ? 1 : 0.14;
     if (state === "guessing") a = 0;
@@ -194,21 +223,21 @@ function overlay(title, text, big) {
 function hideOverlay() { $("overlay").style.display = "none"; }
 
 function startLevel() {
-  const cfg = LEVELS[level];
+  const cfg = curSet()[level];
   makeStars(cfg);
   state = "showing"; showStart = performance.now(); showDur = cfg.show;
   hideOverlay();
   $("guess-row").style.display = "none";
   $("btn-main").textContent = "盯住星空…";
   $("btn-main").disabled = true;
-  $("hint").textContent = "第 " + (level + 1) + " 关：星星马上消失，记住数量！";
+  $("hint").textContent = "第 " + (level + 1) + " " + unitName() + "：星星马上消失，记住数量！";
   cancelAnimationFrame(rafId); rafId = requestAnimationFrame(draw);
 }
 function toGuessing() {
   state = "guessing";
   $("countbar").style.width = "0%";
   draw();
-  const cfg = LEVELS[level];
+  const cfg = curSet()[level];
   const lo = Math.max(1, Math.floor(cfg.min * 0.4)), hi = Math.ceil(cfg.max * 1.6);
   const range = $("guess-range"), num = $("guess-num");
   range.min = lo; range.max = hi; range.value = Math.round((lo + hi) / 2);
@@ -243,31 +272,31 @@ function finishLevel(guess) {
   const sc = scoreOf(guess);
   const errPct = Math.round(Math.abs(guess - actual) / actual * 100);
   if (!practice) totalScore += sc;
-  const last = level >= LEVELS.length - 1;
+  const last = level >= curSet().length - 1;
   overlay(
     "实际有 " + actual + " 颗",
-    "你猜了 " + guess + "，误差 " + errPct + "%，本关得分 " + sc + (practice ? "（练习不计入总分）" : ""),
+    "你猜了 " + guess + "，误差 " + errPct + "%，本" + unitName() + "得分 " + sc + (practice ? "（练习不计入总分）" : ""),
     "+" + sc
   );
   state = "done";
   $("btn-main").disabled = false;
   if (practice) {
-    $("btn-main").textContent = "再练一关";
+    $("btn-main").textContent = "再练一局";
     $("hint").textContent = "练习模式：随机星空，不计分";
   } else if (last) {
-    if (totalScore > best) { best = totalScore; localStorage.setItem("starcount-best", best); $("st-best").textContent = best; }
-    $("btn-main").textContent = "通关！总分 " + totalScore + "，再来一轮";
-    $("hint").textContent = "10 关打完，最高分已保存";
+    if (mode === "levels" && totalScore > best) { best = totalScore; localStorage.setItem("starcount-best", best); $("st-best").textContent = best; }
+    $("btn-main").textContent = (mode === "daily" ? "今日三轮完成" : "通关") + "！总分 " + totalScore + "，再来一遍";
+    $("hint").textContent = mode === "daily" ? "明天换一片新星空，可以截图晒分" : "10 关打完，最高分已保存";
   } else {
-    $("btn-main").textContent = "进入第 " + (level + 2) + " 关";
-    $("hint").textContent = "下一关星星更多" + (LEVELS[level + 1].drift > 0 ? "，还会飘动" : "");
+    $("btn-main").textContent = "进入第 " + (level + 2) + " " + unitName();
+    $("hint").textContent = "下一" + unitName() + "星星更多" + (curSet()[level + 1].drift > 0 ? "，还会飘动" : "");
   }
   paintBar();
 }
 $("btn-main").addEventListener("click", () => {
   if (state === "idle" || state === "done") {
     if (state === "done" && !practice) {
-      if (level >= LEVELS.length - 1) { level = 0; totalScore = 0; }
+      if (level >= curSet().length - 1) { level = 0; totalScore = 0; }
       else level++;
     }
     if (practice) level = Math.floor(Math.random() * LEVELS.length);
@@ -276,21 +305,32 @@ $("btn-main").addEventListener("click", () => {
     reveal(Math.max(1, +$("guess-num").value || 1));
   }
 });
-$("btn-practice").addEventListener("click", () => {
-  practice = !practice;
-  $("btn-practice").textContent = practice ? "退出练习" : "练习模式";
-  if (practice) {
-    level = Math.floor(Math.random() * LEVELS.length);
-    state = "idle"; paintBar(); startLevel();
-  } else {
-    level = 0; totalScore = 0; state = "idle"; paintBar();
-    overlay("数一数，天上有多少颗星？", "星空只闪现几秒，消失后凭感觉猜星星的数量。猜得越准分越高，一共 10 关，越往后星星越多、还会飘动闪烁。");
+function setMode(m) {
+  mode = m; practice = m === "practice";
+  level = 0; totalScore = 0; state = "idle";
+  ["daily", "levels", "practice"].forEach(k =>
+    $("mode-" + k).classList.toggle("active", k === m));
+  buildBar(); paintBar();
+  $("guess-row").style.display = "none";
+  $("btn-main").disabled = false;
+  if (m === "daily") {
+    overlay("每日三轮", "比赛原版玩法：今天三轮星空人人相同，明天换新。星空闪现几秒后消失，猜星星的数量，三轮总分定胜负。");
+    $("btn-main").textContent = "开始第 1 轮";
+    $("hint").textContent = "点开始后盯住星空，记住大概数量";
+  } else if (m === "levels") {
+    overlay("闯关 10 关", "星星从 20 多颗一路涨到 700 颗，第 4 关起会飘动，第 6 关起还会闪烁。猜得越准分越高，最高分会保存。");
     $("btn-main").textContent = "开始第 1 关";
-    $("btn-main").disabled = false;
-    $("guess-row").style.display = "none";
-    draw();
+    $("hint").textContent = "点开始后盯住星空，记住大概数量";
+  } else {
+    overlay("练习模式", "随机星空随便练，不计分。练好手感再去打每日三轮。");
+    $("btn-main").textContent = "开始练习";
+    $("hint").textContent = "练习不计分，放心猜";
   }
-});
+  draw();
+}
+$("mode-daily").addEventListener("click", () => setMode("daily"));
+$("mode-levels").addEventListener("click", () => setMode("levels"));
+$("mode-practice").addEventListener("click", () => setMode("practice"));
 resize();
 </script>
 </body>
