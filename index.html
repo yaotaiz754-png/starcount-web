@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>星数挑战 Starcount</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; }
+  body {
+    font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: #050914; color: #eef2ff;
+    display: flex; flex-direction: column;
+    height: 100dvh; overflow: hidden;
+  }
+  header {
+    flex: 0 0 auto; padding: 10px 14px 6px;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  header h1 { font-size: 17px; font-weight: 700; letter-spacing: .5px; }
+  header h1 small { font-weight: 400; color: #8ea2d8; font-size: 12px; margin-left: 6px; }
+  .stats { display: flex; gap: 8px; font-size: 12px; }
+  .stats span { background: #101a36; border: 1px solid #22325f; border-radius: 999px; padding: 4px 10px; white-space: nowrap; }
+  .stats b { color: #ffd76a; font-weight: 700; }
+  #stage-wrap {
+    flex: 1 1 auto; min-height: 0; position: relative; margin: 4px 10px;
+    border-radius: 14px; overflow: hidden;
+    background: radial-gradient(120% 90% at 50% 0%, #0b1533 0%, #050914 70%);
+    border: 1px solid #1c2a55;
+  }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  #overlay {
+    position: absolute; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 12px; text-align: center;
+    padding: 16px; background: rgba(5,9,20,.55); backdrop-filter: blur(2px);
+  }
+  #overlay h2 { font-size: 22px; }
+  #overlay p { font-size: 14px; color: #b9c6ee; line-height: 1.6; max-width: 320px; }
+  #overlay .big { font-size: 40px; font-weight: 800; color: #ffd76a; }
+  #countbar { position: absolute; top: 0; left: 0; height: 4px; background: #ffd76a; width: 0%; transition: width .1s linear; }
+  #controls {
+    flex: 0 0 auto; padding: 8px 12px calc(10px + env(safe-area-inset-bottom));
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  #guess-row { display: none; align-items: center; gap: 10px; }
+  #guess-row input[type=range] { flex: 1; accent-color: #ffd76a; height: 32px; }
+  #guess-num {
+    width: 76px; padding: 8px 6px; font-size: 17px; text-align: center;
+    background: #101a36; color: #fff; border: 1px solid #2b3f7d; border-radius: 10px;
+  }
+  .btn-row { display: flex; gap: 8px; }
+  button {
+    flex: 1; padding: 13px 10px; font-size: 16px; font-weight: 700;
+    border: none; border-radius: 12px; cursor: pointer;
+    background: #ffd76a; color: #1a1405;
+  }
+  button.secondary { background: #16224a; color: #cdd9ff; border: 1px solid #2b3f7d; font-weight: 600; }
+  button:active { transform: scale(.98); }
+  #level-bar { display: flex; gap: 4px; padding: 0 2px; }
+  #level-bar i { flex: 1; height: 5px; border-radius: 3px; background: #1a2750; }
+  #level-bar i.done { background: #ffd76a; }
+  #level-bar i.now { background: #7ea2ff; }
+  #hint { font-size: 12px; color: #8ea2d8; text-align: center; min-height: 16px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>星数挑战<small>Starcount</small></h1>
+  <div class="stats">
+    <span>关卡 <b id="st-level">1</b>/10</span>
+    <span>总分 <b id="st-score">0</b></span>
+    <span>最高 <b id="st-best">0</b></span>
+  </div>
+</header>
+
+<div id="stage-wrap">
+  <canvas id="sky"></canvas>
+  <div id="countbar"></div>
+  <div id="overlay">
+    <h2 id="ov-title">数一数，天上有多少颗星？</h2>
+    <p id="ov-text">星空只闪现几秒，消失后凭感觉猜星星的数量。猜得越准分越高，一共 10 关，越往后星星越多、还会飘动闪烁。</p>
+    <div class="big" id="ov-big" style="display:none"></div>
+  </div>
+</div>
+
+<div id="controls">
+  <div id="level-bar"></div>
+  <div id="guess-row">
+    <input type="range" id="guess-range" min="1" max="100" value="30">
+    <input type="number" id="guess-num" min="1" value="30">
+  </div>
+  <div class="btn-row">
+    <button id="btn-main">开始第 1 关</button>
+    <button id="btn-practice" class="secondary">练习模式</button>
+  </div>
+  <div id="hint">点「开始」后盯住星空，记住大概数量</div>
+</div>
+
+<script>
+"use strict";
+const LEVELS = [
+  { min: 20,  max: 40,  show: 3000, drift: 0,    twinkle: false },
+  { min: 40,  max: 70,  show: 3000, drift: 0,    twinkle: false },
+  { min: 70,  max: 110, show: 2800, drift: 0,    twinkle: false },
+  { min: 110, max: 160, show: 2800, drift: 0.15, twinkle: false },
+  { min: 160, max: 220, show: 2600, drift: 0.3,  twinkle: false },
+  { min: 220, max: 290, show: 2600, drift: 0.35, twinkle: true  },
+  { min: 290, max: 370, show: 2400, drift: 0.45, twinkle: true  },
+  { min: 370, max: 460, show: 2400, drift: 0.5,  twinkle: true  },
+  { min: 460, max: 560, show: 2200, drift: 0.6,  twinkle: true  },
+  { min: 560, max: 700, show: 2200, drift: 0.7,  twinkle: true  },
+];
+const $ = id => document.getElementById(id);
+const canvas = $("sky"), ctx = canvas.getContext("2d");
+let W = 0, H = 0, DPR = 1;
+function resize() {
+  const r = canvas.parentElement.getBoundingClientRect();
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = Math.max(200, r.width); H = Math.max(200, r.height);
+  canvas.width = Math.round(W * DPR); canvas.height = Math.round(H * DPR);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  draw();
+}
+window.addEventListener("resize", resize);
+
+let state = "idle"; // idle | showing | guessing | revealing | done
+let level = 0, totalScore = 0, practice = false;
+let stars = [], actual = 0, revealCount = 0, rafId = 0, showStart = 0, showDur = 0;
+let best = +(localStorage.getItem("starcount-best") || 0);
+$("st-best").textContent = best;
+
+const bar = $("level-bar");
+for (let i = 0; i < LEVELS.length; i++) bar.appendChild(document.createElement("i"));
+function paintBar() {
+  [...bar.children].forEach((el, i) => {
+    el.className = i < level ? "done" : (i === level ? "now" : "");
+  });
+  $("st-level").textContent = Math.min(level + 1, LEVELS.length);
+  $("st-score").textContent = totalScore;
+}
+paintBar();
+
+function makeStars(cfg) {
+  actual = cfg.min + Math.floor(Math.random() * (cfg.max - cfg.min + 1));
+  stars = [];
+  for (let i = 0; i < actual; i++) {
+    stars.push({
+      x: 0.03 + Math.random() * 0.94,
+      y: 0.03 + Math.random() * 0.94,
+      r: 0.9 + Math.random() * 1.7,
+      vx: (Math.random() - 0.5) * cfg.drift,
+      vy: (Math.random() - 0.5) * cfg.drift,
+      ph: Math.random() * Math.PI * 2,
+      lit: false,
+    });
+  }
+}
+function draw(now) {
+  ctx.clearRect(0, 0, W, H);
+  if (state === "idle") return;
+  const t = now || performance.now();
+  for (let i = 0; i < stars.length; i++) {
+    const s = stars[i];
+    let x = s.x * W, y = s.y * H;
+    if (state === "showing" || state === "revealing") {
+      x += s.vx * ((t - showStart) / 1000) * 14;
+      y += s.vy * ((t - showStart) / 1000) * 14;
+    }
+    let a = 0.95;
+    if (LEVELS[level] && LEVELS[level].twinkle && state === "showing")
+      a = 0.45 + 0.55 * Math.abs(Math.sin(t / 300 + s.ph));
+    if (state === "revealing") a = s.lit ? 1 : 0.14;
+    if (state === "guessing") a = 0;
+    if (a <= 0) continue;
+    ctx.globalAlpha = a;
+    ctx.fillStyle = s.lit && state === "revealing" ? "#ffd76a" : "#ffffff";
+    ctx.beginPath(); ctx.arc(x, y, s.r, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  if (state === "showing") {
+    const left = Math.max(0, 1 - (t - showStart) / showDur);
+    $("countbar").style.width = (left * 100) + "%";
+    if (left <= 0) { toGuessing(); return; }
+    rafId = requestAnimationFrame(draw);
+  }
+}
+function overlay(title, text, big) {
+  $("overlay").style.display = "flex";
+  $("ov-title").textContent = title;
+  $("ov-text").textContent = text || "";
+  const b = $("ov-big");
+  if (big) { b.style.display = "block"; b.textContent = big; } else b.style.display = "none";
+}
+function hideOverlay() { $("overlay").style.display = "none"; }
+
+function startLevel() {
+  const cfg = LEVELS[level];
+  makeStars(cfg);
+  state = "showing"; showStart = performance.now(); showDur = cfg.show;
+  hideOverlay();
+  $("guess-row").style.display = "none";
+  $("btn-main").textContent = "盯住星空…";
+  $("btn-main").disabled = true;
+  $("hint").textContent = "第 " + (level + 1) + " 关：星星马上消失，记住数量！";
+  cancelAnimationFrame(rafId); rafId = requestAnimationFrame(draw);
+}
+function toGuessing() {
+  state = "guessing";
+  $("countbar").style.width = "0%";
+  draw();
+  const cfg = LEVELS[level];
+  const lo = Math.max(1, Math.floor(cfg.min * 0.4)), hi = Math.ceil(cfg.max * 1.6);
+  const range = $("guess-range"), num = $("guess-num");
+  range.min = lo; range.max = hi; range.value = Math.round((lo + hi) / 2);
+  num.min = lo; num.max = hi; num.value = range.value;
+  $("guess-row").style.display = "flex";
+  $("btn-main").disabled = false;
+  $("btn-main").textContent = "就猜这个数";
+  $("hint").textContent = "拖动滑杆或直接输数字，猜刚才有多少颗星";
+}
+$("guess-range").addEventListener("input", e => { $("guess-num").value = e.target.value; });
+$("guess-num").addEventListener("input", e => { $("guess-range").value = e.target.value; });
+
+function scoreOf(guess) {
+  const err = Math.abs(guess - actual) / actual;
+  return Math.max(0, Math.round(1000 * Math.exp(-err * 4)));
+}
+function reveal(guess) {
+  state = "revealing";
+  $("guess-row").style.display = "none";
+  $("btn-main").disabled = true;
+  $("btn-main").textContent = "揭晓中…";
+  revealCount = 0;
+  const step = Math.max(1, Math.round(actual / 60));
+  const timer = setInterval(() => {
+    for (let k = 0; k < step && revealCount < actual; k++) stars[revealCount++].lit = true;
+    draw();
+    $("hint").textContent = "正在数星星：" + revealCount + " / " + actual;
+    if (revealCount >= actual) { clearInterval(timer); finishLevel(guess); }
+  }, 30);
+}
+function finishLevel(guess) {
+  const sc = scoreOf(guess);
+  const errPct = Math.round(Math.abs(guess - actual) / actual * 100);
+  if (!practice) totalScore += sc;
+  const last = level >= LEVELS.length - 1;
+  overlay(
+    "实际有 " + actual + " 颗",
+    "你猜了 " + guess + "，误差 " + errPct + "%，本关得分 " + sc + (practice ? "（练习不计入总分）" : ""),
+    "+" + sc
+  );
+  state = "done";
+  $("btn-main").disabled = false;
+  if (practice) {
+    $("btn-main").textContent = "再练一关";
+    $("hint").textContent = "练习模式：随机星空，不计分";
+  } else if (last) {
+    if (totalScore > best) { best = totalScore; localStorage.setItem("starcount-best", best); $("st-best").textContent = best; }
+    $("btn-main").textContent = "通关！总分 " + totalScore + "，再来一轮";
+    $("hint").textContent = "10 关打完，最高分已保存";
+  } else {
+    $("btn-main").textContent = "进入第 " + (level + 2) + " 关";
+    $("hint").textContent = "下一关星星更多" + (LEVELS[level + 1].drift > 0 ? "，还会飘动" : "");
+  }
+  paintBar();
+}
+$("btn-main").addEventListener("click", () => {
+  if (state === "idle" || state === "done") {
+    if (state === "done" && !practice) {
+      if (level >= LEVELS.length - 1) { level = 0; totalScore = 0; }
+      else level++;
+    }
+    if (practice) level = Math.floor(Math.random() * LEVELS.length);
+    paintBar(); startLevel();
+  } else if (state === "guessing") {
+    reveal(Math.max(1, +$("guess-num").value || 1));
+  }
+});
+$("btn-practice").addEventListener("click", () => {
+  practice = !practice;
+  $("btn-practice").textContent = practice ? "退出练习" : "练习模式";
+  if (practice) {
+    level = Math.floor(Math.random() * LEVELS.length);
+    state = "idle"; paintBar(); startLevel();
+  } else {
+    level = 0; totalScore = 0; state = "idle"; paintBar();
+    overlay("数一数，天上有多少颗星？", "星空只闪现几秒，消失后凭感觉猜星星的数量。猜得越准分越高，一共 10 关，越往后星星越多、还会飘动闪烁。");
+    $("btn-main").textContent = "开始第 1 关";
+    $("btn-main").disabled = false;
+    $("guess-row").style.display = "none";
+    draw();
+  }
+});
+resize();
+</script>
+</body>
+</html>
